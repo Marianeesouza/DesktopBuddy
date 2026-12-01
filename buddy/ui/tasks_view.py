@@ -4,6 +4,7 @@ import datetime
 import tkinter as tk
 
 from buddy.ui import theme
+from buddy.ui.scroll_list import ScrollList
 
 VIEWS = (("hoje", "Hoje"), ("backlog", "Backlog"), ("abertas", "Abertas"))
 LIST_HEIGHT = 260
@@ -16,12 +17,13 @@ class TasksView(tk.Frame):
         self.actions = actions
         self.on_resize = on_resize
         self.gap = round(6 * scale)
-        self.max_height = round(LIST_HEIGHT * scale)
         self.wrap = width - round(34 * scale)
         self.filter = "hoje"
         self._signature = None
         self._build_filters()
-        self._build_list()
+        self.list = ScrollList(self, round(LIST_HEIGHT * scale))
+        self.list.pack(fill="x", pady=(self.gap, 0))
+        self.rows = self.list.rows
         self._build_creator()
 
     def _build_filters(self):
@@ -40,20 +42,6 @@ class TasksView(tk.Frame):
             self, font=theme.FONT_SMALL, fg=theme.MUTED, wraplength=self.wrap, justify="left", anchor="w"
         )
         self.status.pack(fill="x", pady=(self.gap, 0))
-
-    def _build_list(self):
-        area = tk.Frame(self, bg=theme.BACKGROUND)
-        area.pack(fill="x", pady=(self.gap, 0))
-        self.canvas = tk.Canvas(area, bg=theme.BACKGROUND, highlightthickness=0, height=1)
-        self.scrollbar = tk.Scrollbar(area, orient="vertical", command=self.canvas.yview)
-        self.canvas.configure(yscrollcommand=self.scrollbar.set)
-        self.canvas.pack(side="left", fill="both", expand=True)
-        self.rows = tk.Frame(self.canvas, bg=theme.BACKGROUND)
-        window = self.canvas.create_window((0, 0), window=self.rows, anchor="nw")
-        self.canvas.bind("<Configure>", lambda e: self.canvas.itemconfigure(window, width=e.width))
-        # A roda do mouse só rola a lista enquanto o ponteiro está sobre ela.
-        area.bind("<Enter>", lambda _e: self.canvas.bind_all("<MouseWheel>", self._scroll))
-        area.bind("<Leave>", lambda _e: self.canvas.unbind_all("<MouseWheel>"))
 
     def _build_creator(self):
         row = tk.Frame(self, bg=theme.BACKGROUND)
@@ -82,14 +70,14 @@ class TasksView(tk.Frame):
         if signature == self._signature:
             return
         self._signature = signature
-        for child in self.rows.winfo_children():
-            child.destroy()
+        self.list.clear()
         for task in tasks:
             self._row(task, task.id in pending, task.id == current_id)
         if not tasks:
             empty = "Carregando…" if loading else "Nenhuma tarefa aqui."
             theme.label(self.rows, empty, font=theme.FONT_SMALL, fg=theme.MUTED).pack(pady=self.gap)
-        self._fit()
+        self.list.fit()
+        self.on_resize()
 
     def _row(self, task, pending, current):
         row = tk.Frame(self.rows, bg=theme.SURFACE)
@@ -135,18 +123,6 @@ class TasksView(tk.Frame):
 
         self.after(CONFIRM_MS, reset)
 
-    def _fit(self):
-        """A lista cresce até um limite; depois disso, rola."""
-        self.rows.update_idletasks()
-        height = self.rows.winfo_reqheight()
-        self.canvas.config(height=min(height, self.max_height), scrollregion=(0, 0, 0, height))
-        if height > self.max_height:
-            self.scrollbar.pack(side="right", fill="y", before=self.canvas)
-        else:
-            self.scrollbar.pack_forget()
-            self.canvas.yview_moveto(0)
-        self.on_resize()
-
     @staticmethod
     def _short_date(value):
         if not value:
@@ -162,12 +138,8 @@ class TasksView(tk.Frame):
 
     def _choose(self, key):
         self.filter = key
-        self.canvas.yview_moveto(0)
+        self.list.to_top()
         self.actions("tasks_changed")
-
-    def _scroll(self, event):
-        if self.rows.winfo_reqheight() > self.max_height:
-            self.canvas.yview_scroll(int(-event.delta / 120), "units")
 
     def _create(self):
         title = self.new_title.get().strip()

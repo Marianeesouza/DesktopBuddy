@@ -1,10 +1,11 @@
 """Liga o cronômetro, as preferências e as janelas."""
 
+import threading
 import time
 import tkinter as tk
 import webbrowser
 
-from buddy import commands, focus_actions, task_actions
+from buddy import commands, focus_actions, spotify_actions, task_actions, winapi
 from buddy.actions import Registry, Result
 from buddy.agent.gemini import GeminiModel, load_api_key
 from buddy.agent.loop import Agent
@@ -14,6 +15,9 @@ from buddy.config import PROJECT_ROOT, Settings, load_config
 from buddy.github.client import GraphQL, get_token
 from buddy.github.store import ProjectStore
 from buddy.pomodoro import Event, Phase, Pomodoro, format_seconds
+from buddy.spotify import SpotifyError
+from buddy.spotify.auth import SpotifyAuth
+from buddy.spotify.service import SpotifyService
 from buddy.sprites import SpriteStore, snap_size
 from buddy.ui import theme
 from buddy.ui.panel import Panel
@@ -23,11 +27,17 @@ from buddy.winapi import enable_dpi_awareness
 
 TICK_MS = 250
 MAX_REPLY = 700
-TASK_ACTIONS = ("tasks_refresh", "tasks_changed", "task_start", "task_complete", "task_create", "task_open")
+VIEW_ACTIONS = (
+    "tasks_refresh", "tasks_changed", "task_start", "task_complete", "task_create", "task_open",
+    "music", "music_open", "media_key", "spotify_connect", "spotify_cancel", "spotify_disconnect",
+)
+MUSIC_POLL_VISIBLE_MS = 5_000
+MUSIC_POLL_MS = 30_000
+LISTING_ACTIONS = ("spotify_search", "spotify_show", "spotify_show_playlist_tracks")
 
 
 class App:
-    def __init__(self, settings=None, config=None, store=None):
+    def __init__(self, settings=None, config=None, store=None, spotify=None):
         enable_dpi_awareness()
         self.config = config or load_config()
         self.settings = settings or Settings(self.config)
@@ -39,6 +49,14 @@ class App:
         )
         self.store = store or self._create_store()
         task_actions.register(self.actions, self.store)
+        self.spotify = spotify or SpotifyService(
+            SpotifyAuth(PROJECT_ROOT / ".env", self.settings.path.with_name("spotify_token.json"))
+        )
+        spotify_actions.register(self.actions, self.spotify, self.settings)
+        self._music_busy = 0
+        self._music_status = ""
+        self._login = None  # evento para cancelar o login em andamento
+        self._polling_music = False
         self.current_task = None  # (id, título) da tarefa em foco
         self._pending_tasks = set()
         self._loading_tasks = False
@@ -60,6 +78,7 @@ class App:
 
         self.sprite.place(self.settings["position"])
         self.refresh()
+        self._poll_music()
 
     def run(self):
         self.root.mainloop()
@@ -89,10 +108,13 @@ class App:
         """
         if action == "command":
             return self._run_command(arguments["text"])
-        if action in TASK_ACTIONS:
+        if action in VIEW_ACTIONS:
             getattr(self, f"_{action}")(**arguments)
             return True
         if action in self.actions:
+            if self.actions.get(action).background:
+                self._music(action, arguments)
+                return True
             return self._run_action(action, arguments).ok
 
         if action == "settings":
@@ -112,6 +134,11 @@ class App:
             self._tasks_opened()
         elif action == "tasks_opened":
             self._tasks_opened()
+        elif action == "show_music":
+            self.panel.show_page("music")
+            self._music_opened()
+        elif action == "music_opened":
+            self._music_opened()
         elif action == "quit":
             self.quit()
             return True
@@ -157,8 +184,128 @@ class App:
             elif name == "complete_task" and self.current_task:
                 if self.current_task[0] == arguments["task_id"]:
                     self.current_task = None
+        if name.startswith("spotify_"):
+            if result.ok:
+                self._music_status = ""  # um erro antigo não fica na tela
+            if result.ok and name in LISTING_ACTIONS and self.panel.page != "music":
+                self.panel.show_page("music")
+            self.refresh_music_view()
         self.refresh()
         self._schedule_tick()
+
+    # Música
+
+    def _music_opened(self):
+        self.refresh_music_view()
+        if self.spotify.connected():
+            self._update_playing()
+
+    def _music(self, name, arguments):
+        """Ação pedida por botão ou comando; o clique já é a autorização."""
+        self._music_busy += 1
+        self._music_status = ""
+
+        def done(result):
+            self._music_busy -= 1
+            self._music_status = "" if result.ok else result.message
+            self.panel.set_feedback(result.text, error=not result.ok)
+            self.refresh_music_view()
+
+        self.perform(name, arguments, done)
+        self.refresh_music_view()
+
+    def _music_open(self, url):
+        if url.startswith("https://open.spotify.com/"):
+            webbrowser.open(url)
+
+    def _media_key(self, key):
+        winapi.press_media_key(key)
+
+    def _spotify_connect(self):
+        if self._login:
+            return
+        cancel = self._login = threading.Event()
+        self._music_status = ""
+
+        def finished(message):
+            if self._login is cancel:
+                self._login = None
+            self._music_status = message
+            self.refresh_music_view()
+            if not message:
+                self.panel.set_feedback("Spotify conectado.")
+                self._update_playing()
+
+        def failed(error):
+            finished(str(error) if isinstance(error, SpotifyError) else "Não foi possível conectar.")
+
+        self.background.run(
+            lambda: self.spotify.auth.connect(cancel), done=lambda _value: finished(""), failed=failed
+        )
+        self.refresh_music_view()
+
+    def _spotify_cancel(self):
+        if self._login:
+            self._login.set()
+
+    def _spotify_disconnect(self):
+        self.spotify.auth.disconnect()
+        self.spotify.clear()
+        self._music_status = ""
+        self.refresh_music_view()
+        self.refresh()
+
+    def _update_playing(self, then=None):
+        """Relê o que está tocando, em silêncio."""
+        if self._polling_music:
+            return
+        self._polling_music = True
+
+        def finished(_value):
+            self._polling_music = False
+            self.refresh_music_view()
+            self.refresh()
+
+        self.background.run(self.spotify.refresh_playing, done=finished, failed=finished)
+
+    def _poll_music(self):
+        """Mantém a animação e o painel em dia enquanto há login."""
+        viewing = self.panel.visible and self.panel.page == "music"
+        if self.spotify.connected():
+            self._update_playing()
+        self.root.after(MUSIC_POLL_VISIBLE_MS if viewing else MUSIC_POLL_MS, self._poll_music)
+
+    def refresh_music_view(self):
+        connected = self.spotify.connected()
+        self.panel.render_music(
+            connected=connected,
+            configured=connected or self.spotify.auth.configured(),
+            connecting=self._login is not None,
+            playing=self.spotify.playing,
+            listing=self.spotify.listing,
+            busy=self._music_busy > 0,
+            status=self._music_status,
+        )
+
+    def _follow_pomodoro(self, event):
+        """Pausa a música no intervalo e a retoma no foco, se a opção estiver ligada."""
+        if not self.settings["music_with_pomodoro"] or not self.spotify.connected():
+            return
+        operation = {
+            Event.BREAK_STARTED: self.spotify.pause_for_break,
+            Event.FOCUS_STARTED: self.spotify.resume_after_break,
+        }.get(event)
+        if operation is None:
+            return
+
+        def done(_value):
+            self.refresh_music_view()
+            self.refresh()
+
+        def failed(error):
+            self.panel.set_feedback(f"Música: {error}", error=True)
+
+        self.background.run(operation, done=done, failed=failed)
 
     # Tarefas (botões e comandos; o clique do usuário já é a autorização)
 
@@ -335,8 +482,12 @@ class App:
 
         def accept():
             self.panel.close_confirmation()
-            if job_runner.busy:
-                self.perform(name, arguments, lambda result: self._agent_performed(result, respond))
+            if not job_runner.busy:
+                return
+            if self.actions.confirmation(name, arguments) != (None, question):
+                respond(Result(False, "Os dados mudaram depois da pergunta. Nada foi feito."))
+                return
+            self.perform(name, arguments, lambda result: self._agent_performed(result, respond))
 
         def reject():
             self.panel.close_confirmation()
@@ -354,7 +505,7 @@ class App:
         self.refresh_tasks_view()
 
     def _on_agent_action(self, result):
-        self.panel.add_agent_step(result.message, result.ok)
+        self.panel.add_agent_step(result.text, result.ok)
 
     def _on_agent_done(self, reply, failed):
         if len(reply) > MAX_REPLY:
@@ -451,6 +602,8 @@ class App:
             name = "break"
         else:
             name = "idle"
+        if name in ("idle", "focus") and self.spotify.is_playing:
+            name = f"{name}_music"
         self.sprite.show(name)
 
         if resting:
@@ -485,6 +638,7 @@ class App:
         }
         if event not in messages:
             return
+        self._follow_pomodoro(event)
         # Com o painel aberto, o aviso aparece nele para não cobri-lo.
         if self.panel.visible:
             self.panel.set_feedback(messages[event])
@@ -494,6 +648,7 @@ class App:
             self.root.bell()
 
     def quit(self):
+        self._spotify_cancel()
         if self._runner:
             self._runner.cancel()
         self.settings.update(position=[self.root.winfo_x(), self.root.winfo_y()])

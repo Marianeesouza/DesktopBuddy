@@ -1,10 +1,11 @@
-"""Painel com o foco, as tarefas, o campo de comando e os ajustes."""
+"""Painel com o foco, as tarefas, a música, o campo de comando e os ajustes."""
 
 import tkinter as tk
 
 from buddy.config import LIMITS, SPRITE_SIZES
 from buddy.pomodoro import Phase, format_seconds
 from buddy.ui import theme
+from buddy.ui.music_view import MusicView
 from buddy.ui.popup import Popup
 from buddy.ui.tasks_view import TasksView
 
@@ -62,7 +63,7 @@ class Panel(Popup):
         tabs = tk.Frame(self.main, bg=theme.BACKGROUND)
         tabs.pack(fill="x", pady=(0, self.gap))
         self.tabs = {}
-        for column, (key, text) in enumerate((("focus", "Foco"), ("tasks", "Tarefas"))):
+        for column, (key, text) in enumerate((("focus", "Foco"), ("tasks", "Tarefas"), ("music", "Música"))):
             button = theme.button(tabs, text, lambda k=key: self._select_tab(k))
             button.grid(row=0, column=column, sticky="ew", padx=(0 if column == 0 else self.gap, 0))
             tabs.columnconfigure(column, weight=1, uniform="tabs")
@@ -72,6 +73,10 @@ class Panel(Popup):
         self.pages.pack(fill="x")
         self.focus_page = tk.Frame(self.pages, bg=theme.BACKGROUND)
         self.tasks = TasksView(
+            self.pages, self.width - 2 * self.padding, self.scale, self.actions, self._resize
+        )
+
+        self.music = MusicView(
             self.pages, self.width - 2 * self.padding, self.scale, self.actions, self._resize
         )
 
@@ -155,15 +160,19 @@ class Panel(Popup):
             row=row + 1, column=0, columnspan=2, sticky="w", pady=2
         )
 
+        self.music_sync = tk.BooleanVar()
+        self._checkbox(frame, "Pausar a música no intervalo", self.music_sync).grid(
+            row=row + 2, column=0, columnspan=2, sticky="w", pady=2
+        )
         self.agent_enabled = tk.BooleanVar()
         self._checkbox(frame, "Usar o agente (Gemini)", self.agent_enabled).grid(
-            row=row + 2, column=0, columnspan=2, sticky="w", pady=2
+            row=row + 3, column=0, columnspan=2, sticky="w", pady=2
         )
 
         self.settings_error = theme.label(frame, font=theme.FONT_SMALL, fg=theme.ERROR)
-        self.settings_error.grid(row=row + 3, column=0, columnspan=2, sticky="w")
+        self.settings_error.grid(row=row + 4, column=0, columnspan=2, sticky="w")
         theme.button(frame, "Salvar", self._save_settings, primary=True).grid(
-            row=row + 4, column=0, columnspan=2, sticky="ew", pady=(self.gap, 0), ipady=2
+            row=row + 5, column=0, columnspan=2, sticky="ew", pady=(self.gap, 0), ipady=2
         )
 
     @staticmethod
@@ -223,6 +232,7 @@ class Panel(Popup):
             self.size.set(str(self.settings["sprite_size"]))
             self.sound.set(self.settings["sound"])
             self.agent_enabled.set(self.settings["agent_enabled"])
+            self.music_sync.set(self.settings["music_with_pomodoro"])
             self.settings_error.config(text="")
         self._show_page()
         self.reposition()
@@ -246,24 +256,28 @@ class Panel(Popup):
 
     def _select_tab(self, key):
         self.show_page(key)
-        if key == "tasks":
-            self.actions("tasks_opened")
+        if key != "focus":
+            self.actions(f"{key}_opened")
 
     def show_page(self, key):
         if self._showing_settings:
             self.toggle_settings()
         self.page = key
-        shown, hidden = (self.tasks, self.focus_page)
-        if key == "focus":
-            shown, hidden = hidden, shown
-        hidden.pack_forget()
-        shown.pack(fill="x")
+        pages = {"focus": self.focus_page, "tasks": self.tasks, "music": self.music}
+        for name, page in pages.items():
+            if name != key:
+                page.pack_forget()
+        pages[key].pack(fill="x")
         for name, button in self.tabs.items():
             button.config(fg=theme.ACCENT if name == key else theme.MUTED)
         self._resize()
 
     def render_tasks(self, **state):
         self.tasks.render(**state)
+        self._resize()
+
+    def render_music(self, **state):
+        self.music.render(**state)
         self._resize()
 
     def clear_new_task(self, title):
@@ -428,6 +442,7 @@ class Panel(Popup):
         changes = {
             "sound": self.sound.get(),
             "agent_enabled": self.agent_enabled.get(),
+            "music_with_pomodoro": self.music_sync.get(),
             "sprite_size": int(self.size.get()),
         }
         for key, variable in self.fields.items():

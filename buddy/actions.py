@@ -91,9 +91,17 @@ class Action:
 
 @dataclass(frozen=True)
 class Result:
+    """`message` e `data` podem ir para o agente; `display`, nunca."""
+
     ok: bool
     message: str
     data: dict = field(default_factory=dict)
+    display: str = ""
+
+    @property
+    def text(self):
+        """O que mostrar ao usuário."""
+        return self.display or self.message
 
 
 class Registry:
@@ -139,5 +147,4 @@ class Registry:
             outcome = action.handler(**action.validate(arguments or {}))
         except ActionError as error:
             return Result(False, str(error))
-        message, data = outcome if isinstance(outcome, tuple) else (outcome, {})
-        return Result(True, message, data)
+        return Result(True, *(outcome if isinstance(outcome, tuple) else (outcome,)))

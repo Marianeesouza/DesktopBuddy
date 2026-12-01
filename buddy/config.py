@@ -6,6 +6,7 @@ interface vai para `%APPDATA%\\DesktopBuddy\\settings.json`.
 
 import json
 import os
+import re
 from pathlib import Path
 
 from buddy.commands import MAX_BREAK, MAX_CYCLES, MAX_WORK
@@ -48,6 +49,8 @@ class Settings:
             "sprite_size": 192,
             "sound": True,
             "agent_enabled": True,
+            "music_with_pomodoro": False,
+            "focus_playlist": "",
             "position": None,
         }
         self._apply(defaults)
@@ -73,9 +76,14 @@ class Settings:
                 self.values[key] = value
         if data.get("sprite_size") in SPRITE_SIZES:
             self.values["sprite_size"] = data["sprite_size"]
-        for key in ("sound", "agent_enabled"):
+        for key in ("sound", "agent_enabled", "music_with_pomodoro"):
             if isinstance(data.get(key), bool):
                 self.values[key] = data[key]
+        playlist = data.get("focus_playlist")
+        if isinstance(playlist, str) and (
+            not playlist or re.fullmatch(r"spotify:playlist:[A-Za-z0-9]{10,40}", playlist)
+        ):
+            self.values["focus_playlist"] = playlist
         position = data.get("position")
         if isinstance(position, list) and len(position) == 2 and all(map(_is_int, position)):
             self.values["position"] = position

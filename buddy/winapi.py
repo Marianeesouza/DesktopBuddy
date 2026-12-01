@@ -5,6 +5,7 @@ import sys
 from ctypes import wintypes
 
 IS_WINDOWS = sys.platform == "win32"
+MEDIA_KEYS = {"play_pause": 0xB3, "next": 0xB0, "previous": 0xB1}
 
 
 class _MonitorInfo(ctypes.Structure):
@@ -24,6 +25,14 @@ def enable_dpi_awareness():
         ctypes.windll.shcore.SetProcessDpiAwareness(1)
     except (AttributeError, OSError):
         pass
+
+
+def press_media_key(name):
+    """Simula uma tecla de mídia; o Windows a entrega ao tocador ativo."""
+    if IS_WINDOWS:
+        code = MEDIA_KEYS[name]
+        ctypes.windll.user32.keybd_event(code, 0, 0, 0)
+        ctypes.windll.user32.keybd_event(code, 0, 2, 0)  # soltar
 
 
 def work_area(x, y, fallback):

@@ -6,7 +6,7 @@ from buddy.pomodoro import Event, Phase, Pomodoro
 
 SETTINGS = {"focus_minutes": 25, "break_minutes": 5, "cycles": 4}
 INTERFACE_ACTIONS = {
-    "settings", "help", "new_conversation", "show_tasks", "tasks_refresh", "quit",
+    "settings", "help", "new_conversation", "show_tasks", "tasks_refresh", "show_music", "quit",
 }
 
 
@@ -70,6 +70,8 @@ class FocusActionsTest(unittest.TestCase):
     def test_every_typed_command_reaches_a_real_function(self):
         for text in [*commands._SIMPLE, "foco", "foco 25 5 4", "pomodoro", "+5"]:
             command = commands.parse(text)
+            if command.action.startswith("spotify_"):
+                continue  # conferidos em test_spotify
             self.assertTrue(
                 command.action in self.registry or command.action in INTERFACE_ACTIONS, text
             )

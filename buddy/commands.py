@@ -8,7 +8,7 @@ MAX_BREAK = 180
 MAX_CYCLES = 99
 MAX_EXTEND = 180
 
-HELP = "foco · foco 25 5 4 · pomodoro · pausar · continuar · pular · +5 · parar · status · tarefas · tarefa: título · atualizar · limpar · config · sair"
+HELP = "foco · foco 25 5 4 · pomodoro · pausar · continuar · pular · +5 · parar · status · tarefas · tarefa: título · atualizar · musica · tocar · silêncio · próxima · anterior · limpar · config · sair"
 
 _SIMPLE = {
     "pausar": "pause_focus",
@@ -25,6 +25,11 @@ _SIMPLE = {
     "limpar": "new_conversation",
     "tarefas": "show_tasks",
     "atualizar": "tasks_refresh",
+    "musica": "show_music",
+    "tocar": "spotify_resume",
+    "silencio": "spotify_pause",
+    "proxima": "spotify_next",
+    "anterior": "spotify_previous",
     "?": "help",
     "sair": "quit",
 }

@@ -4,6 +4,8 @@
         "focus": "assets/DesktopBuddySprite_Working.gif",
         "break": "assets/DesktopBuddySprite_Idle.gif",
         "showing": "assets/DesktopBuddySprite_Showing.gif",
+        "idle_music": "assets/DesktopBuddySprite_Idle_Music.gif",
+        "focus_music": "assets/DesktopBuddySprite_Working_Music.gif",
         "thinking": "assets/DesktopBuddySprite_Thinking.gif"
     },
 
@@ -13,6 +15,8 @@
     "sprite_size": 192,
     "sound": true,
     "agent_enabled": true,
+    "music_with_pomodoro": false,
+    "focus_playlist": "spotify:playlist:59OrkYvGv0oM1KgPABU7nw",
 
     "agent": {
         "model": "gemini-3.1-flash-lite",
