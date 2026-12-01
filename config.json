@@ -1,23 +1,31 @@
 {
     "sprites": {
-        "IDLE_SILENT": "assets/DesktopBuddySprite_Idle.gif",
-        "IDLE_MUSIC": "assets/DesktopBuddySprite_Idle_Music.gif",
-        "WORKING_SILENT": "assets/DesktopBuddySprite_Working.gif",
-        "WORKING_MUSIC": "assets/DesktopBuddySprite_Working_Music.gif",
-        "BREAK_SILENT": "assets/DesktopBuddySprite_Idle.gif",
-        "BREAK_MUSIC": "assets/DesktopBuddySprite_Idle_Music.gif",
-        "FUN_SILENT": "assets/DesktopBuddySprite_Idle.gif",
-        "FUN_MUSIC": "assets/DesktopBuddySprite_Idle_Music.gif",
-        "SHOWING": "assets/DesktopBuddySprite_Showing.gif",
-        "THINKING": "assets/DesktopBuddySprite_Thinking.gif"
+        "idle": "assets/DesktopBuddySprite_Idle.gif",
+        "focus": "assets/DesktopBuddySprite_Working.gif",
+        "break": "assets/DesktopBuddySprite_Idle.gif",
+        "showing": "assets/DesktopBuddySprite_Showing.gif",
+        "thinking": "assets/DesktopBuddySprite_Thinking.gif"
     },
 
-    "spotify": {
-        "default_work_playlist": "https://open.spotify.com/playlist/59OrkYvGv0oM1KgPABU7nw"
+    "focus_minutes": 25,
+    "break_minutes": 5,
+    "cycles": 4,
+    "sprite_size": 192,
+    "sound": true,
+    "agent_enabled": true,
+
+    "agent": {
+        "model": "gemini-3.1-flash-lite",
+        "max_steps": 6
     },
 
-    "ui": {
-        "window_width": 260,
-        "window_height": 260
+    "github": {
+        "account": "Marianeesouza",
+        "project_number": 2,
+        "status_field": "Status",
+        "today_statuses": ["In progress", "Ready"],
+        "in_progress_status": "In progress",
+        "done_status": "Done",
+        "new_item_status": "Backlog"
     }
 }
