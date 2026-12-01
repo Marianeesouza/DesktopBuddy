@@ -144,7 +144,7 @@ class RunnerTest(unittest.TestCase):
     def runner(self, model, execute=None):
         return AgentRunner(
             Agent(model),
-            execute=execute or self.registry.run,
+            execute=execute or (lambda name, args, respond: respond(self.registry.run(name, args))),
             schedule=lambda _ms, function: self.scheduled.append(function),
             on_action=self.steps.append,
             on_done=lambda message, failed: self.done.append((message, failed)),
@@ -164,9 +164,9 @@ class RunnerTest(unittest.TestCase):
 
         threads = []
 
-        def execute(name, arguments):
+        def execute(name, arguments, respond):
             threads.append(threading.current_thread())
-            return self.registry.run(name, arguments)
+            respond(self.registry.run(name, arguments))
 
         runner = self.runner(FakeModel(reply(call("start_pomodoro")), reply(text("ok"))), execute)
         self.assertTrue(runner.submit("começa"))
@@ -174,6 +174,39 @@ class RunnerTest(unittest.TestCase):
         self.drive(runner)
         self.assertEqual(threads, [threading.main_thread()])
         self.assertEqual((self.done, len(self.steps)), ([("ok", False)], 1))
+
+    def test_waits_for_a_late_answer(self):
+        """Como numa confirmação: a função só responde quando o usuário decide."""
+        pending = []
+        runner = self.runner(
+            FakeModel(reply(call("pause_focus")), reply(text("ok"))),
+            lambda name, arguments, respond: pending.append(respond),
+        )
+        runner.submit("pausa")
+        end = time.time() + 1
+        while time.time() < end:
+            if self.scheduled:
+                self.scheduled.pop(0)()
+            time.sleep(0.01)
+        self.assertTrue(runner.busy)
+        self.assertEqual((len(pending), self.done), (1, []))
+        pending[0](self.registry.run("get_focus_status"))
+        pending[0](self.registry.run("get_focus_status"))  # clique duplo
+        self.drive(runner)
+        self.assertEqual((len(self.steps), self.done), (1, [("ok", False)]))
+
+    def test_late_answer_after_cancel_is_ignored(self):
+        pending = []
+        runner = self.runner(FakeModel(reply(call("pause_focus"))), lambda n, a, respond: pending.append(respond))
+        runner.submit("pausa")
+        end = time.time() + 3
+        while not pending and time.time() < end:
+            if self.scheduled:
+                self.scheduled.pop(0)()
+            time.sleep(0.01)
+        runner.cancel()
+        pending[0](self.registry.run("get_focus_status"))
+        self.assertEqual((self.steps, self.done), ([], []))
 
     def test_cancel_blocks_pending_function(self):
         runner = self.runner(FakeModel(reply(call("start_pomodoro")), reply(text("ok"))))
@@ -192,7 +225,7 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(self.done, [("sem rede", True)])
 
     def test_broken_function_does_not_hang(self):
-        def execute(_name, _arguments):
+        def execute(_name, _arguments, _respond):
             raise RuntimeError("quebrou")
 
         runner = self.runner(FakeModel(reply(call("pause_focus")), reply(text("falhou"))), execute)

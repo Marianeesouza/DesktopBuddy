@@ -5,7 +5,9 @@ from buddy.actions import Registry
 from buddy.pomodoro import Event, Phase, Pomodoro
 
 SETTINGS = {"focus_minutes": 25, "break_minutes": 5, "cycles": 4}
-INTERFACE_ACTIONS = {"settings", "help", "new_conversation", "quit"}
+INTERFACE_ACTIONS = {
+    "settings", "help", "new_conversation", "show_tasks", "tasks_refresh", "quit",
+}
 
 
 class FocusActionsTest(unittest.TestCase):

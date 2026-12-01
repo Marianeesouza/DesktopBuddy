@@ -1,32 +1,16 @@
 """Ligação com o Gemini pela biblioteca oficial google-genai."""
 
-import os
+import datetime
 
 from buddy.agent.loop import SYSTEM_PROMPT, AgentError
+from buddy.env import read_secret
 
 KEY_NAME = "GEMINI_API_KEY"
 TIMEOUT_MS = 30_000
 
 
 def load_api_key(env_file):
-    """Procura a chave no ambiente e depois no arquivo .env. Nunca a imprime."""
-    if os.environ.get(KEY_NAME):
-        return os.environ[KEY_NAME].strip()
-    key = None
-    try:
-        with open(env_file, encoding="utf-8-sig", errors="replace") as file:
-            for line in file:
-                name, separator, value = line.strip().partition("=")
-                if separator and name.removeprefix("export ").strip() == KEY_NAME:
-                    value = value.strip()
-                    if value[:1] in ("'", '"'):
-                        value = value[1:].split(value[0], 1)[0]
-                    else:
-                        value = value.split(" #", 1)[0].strip()
-                    key = value or None  # a última definição vale
-    except OSError:
-        return None
-    return key
+    return read_secret(KEY_NAME, env_file)
 
 
 def explain(code):
@@ -87,8 +71,13 @@ class GeminiModel:
         except ImportError:
             raise AgentError("Instale as dependências: pip install -r requirements.txt") from None
         try:
+            # A data vai em cada pedido, porque o app pode ficar dias aberto.
+            today = datetime.date.today().isoformat()
+            config = self._config.model_copy(
+                update={"system_instruction": f"{SYSTEM_PROMPT}\nHoje é {today}."}
+            )
             return self._client.models.generate_content(
-                model=self.model, contents=contents, config=self._config
+                model=self.model, contents=contents, config=config
             )
         except errors.APIError as error:
             print(f"Erro do Gemini: {error.code} {error.status}")

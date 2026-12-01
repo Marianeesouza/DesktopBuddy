@@ -1,8 +1,9 @@
 """Roda o agente em segundo plano sem deixar outra thread tocar na interface.
 
-A thread de trabalho só faz a rede. Quando o modelo pede uma função, ela
-coloca o pedido numa fila e espera; a thread da interface executa e responde.
-A interface nunca espera pela thread de trabalho.
+A thread de trabalho só fala com o modelo. Quando ele pede uma função, ela
+coloca o pedido numa fila e espera. A thread da interface atende quando puder:
+na hora, depois de um trabalho em segundo plano ou depois de o usuário
+confirmar. A interface nunca espera pela thread de trabalho.
 """
 
 import queue
@@ -24,9 +25,10 @@ class _Job:
 class AgentRunner:
     def __init__(self, agent, execute, schedule, on_action, on_done):
         """
-        execute(nome, parâmetros) -> Result   roda na thread da interface
+        execute(nome, parâmetros, responder)  roda na thread da interface e
+            chama responder(Result), agora ou depois, também nela
         schedule(ms, função)                  ex.: o `after` do Tk
-        on_action(Result)                     uma função foi executada
+        on_action(Result)                     uma função terminou
         on_done(texto, falhou)                o pedido terminou
         """
         self.agent = agent
@@ -49,10 +51,13 @@ class AgentRunner:
         return True
 
     def cancel(self):
-        """Depois disto, nenhuma função pedida por este trabalho é executada."""
+        """Depois disto, nenhuma função nova deste trabalho é executada."""
         if self._job:
             self._job.cancelled.set()
             self._job = None
+
+    def active(self, job):
+        return job is self._job
 
     # Thread de trabalho
 
@@ -85,7 +90,7 @@ class AgentRunner:
     # Thread da interface
 
     def poll(self, job):
-        while job is self._job:
+        while self.active(job):
             try:
                 event = job.events.get_nowait()
             except queue.Empty:
@@ -95,15 +100,26 @@ class AgentRunner:
                 self._on_done(event[1], event[2])
                 return
             _kind, name, arguments, answer = event
+            respond = self._responder(job, answer)
             try:
-                result = self._execute(name, arguments)
+                self._execute(name, arguments, respond)
             except Exception:
                 traceback.print_exc()
-                result = Result(False, f"Erro inesperado em {name}.")
-            answer.put(result)
+                respond(Result(False, f"Erro inesperado em {name}."))
+
+    def _responder(self, job, answer):
+        answered = []
+
+        def respond(result):
+            if answered or not self.active(job):
+                return  # repetido, ou o pedido foi cancelado
+            answered.append(True)
             self._on_action(result)
+            answer.put(result)
+
+        return respond
 
     def _keep_polling(self, job):
         self.poll(job)
-        if job is self._job:
+        if self.active(job):
             self._schedule(POLL_MS, lambda: self._keep_polling(job))

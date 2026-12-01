@@ -1,4 +1,4 @@
-"""Painel com o cronômetro, os controles, o campo de comando e os ajustes."""
+"""Painel com o foco, as tarefas, o campo de comando e os ajustes."""
 
 import tkinter as tk
 
@@ -6,6 +6,7 @@ from buddy.config import LIMITS, SPRITE_SIZES
 from buddy.pomodoro import Phase, format_seconds
 from buddy.ui import theme
 from buddy.ui.popup import Popup
+from buddy.ui.tasks_view import TasksView
 
 PLACEHOLDER = "comando ou pedido ao agente…"
 
@@ -22,18 +23,22 @@ class Panel(Popup):
         super().__init__(root, width)
         self.settings = settings
         self.actions = actions
+        self.scale = scale
         self.gap = round(6 * scale)
         self.padding = round(14 * scale)
         self._layout = None
         # Largura de quebra de linha, com folga para as bordas internas dos rótulos.
         self.wrap = width - 2 * self.padding - round(12 * scale)
         self._showing_settings = False
+        self.page = "focus"
+        self.agent_active = False
         self.unread = False  # resposta que chegou com o painel fechado
 
         self._build_header()
         self.main = tk.Frame(self.body, bg=theme.BACKGROUND)
         self.main.pack(fill="x", padx=self.padding, pady=(0, self.padding))
         self._build_main()
+        self.show_page("focus")
         self.settings_frame = tk.Frame(self.body, bg=theme.BACKGROUND)
         self._build_settings()
 
@@ -53,12 +58,32 @@ class Panel(Popup):
         self.settings_button.pack(side="right")
 
     def _build_main(self):
-        self.time = theme.label(self.main, font=theme.FONT_TIMER)
-        self.time.pack()
-        self.detail = theme.label(self.main, font=theme.FONT_SMALL, fg=theme.MUTED)
-        self.detail.pack(pady=(0, self.gap))
+        """Abas no topo; o campo de comando e o agente valem para as duas."""
+        tabs = tk.Frame(self.main, bg=theme.BACKGROUND)
+        tabs.pack(fill="x", pady=(0, self.gap))
+        self.tabs = {}
+        for column, (key, text) in enumerate((("focus", "Foco"), ("tasks", "Tarefas"))):
+            button = theme.button(tabs, text, lambda k=key: self._select_tab(k))
+            button.grid(row=0, column=column, sticky="ew", padx=(0 if column == 0 else self.gap, 0))
+            tabs.columnconfigure(column, weight=1, uniform="tabs")
+            self.tabs[key] = button
 
-        self.controls = tk.Frame(self.main, bg=theme.BACKGROUND)
+        self.pages = tk.Frame(self.main, bg=theme.BACKGROUND)
+        self.pages.pack(fill="x")
+        self.focus_page = tk.Frame(self.pages, bg=theme.BACKGROUND)
+        self.tasks = TasksView(
+            self.pages, self.width - 2 * self.padding, self.scale, self.actions, self._resize
+        )
+
+        self.time = theme.label(self.focus_page, font=theme.FONT_TIMER)
+        self.time.pack()
+        self.detail = theme.label(self.focus_page, font=theme.FONT_SMALL, fg=theme.MUTED)
+        self.detail.pack(pady=(0, self.gap))
+        self.current = theme.label(
+            self.focus_page, font=theme.FONT_SMALL, fg=theme.FOCUS, wraplength=self.wrap
+        )
+
+        self.controls = tk.Frame(self.focus_page, bg=theme.BACKGROUND)
         self.controls.pack(fill="x")
 
         self.entry_text = tk.StringVar()
@@ -102,6 +127,7 @@ class Panel(Popup):
         self.agent_request.pack(fill="x")
         self.agent_steps = theme.label(self.agent_area, fg=theme.MUTED, **style)
         self._steps = []
+        self.confirmation = None
         self.agent_status = tk.Frame(self.agent_area, bg=theme.BACKGROUND)
         theme.label(self.agent_status, "Pensando…", font=theme.FONT_SMALL, fg=theme.ACCENT).pack(side="left")
         theme.button(
@@ -181,7 +207,7 @@ class Panel(Popup):
         self._show_page()
         if self.unread:
             self.unread = False
-        elif not self.agent_status.winfo_manager():
+        elif not self.agent_active:
             self.set_feedback("")
             self.clear_agent_steps()
         self.window.deiconify()
@@ -214,8 +240,47 @@ class Panel(Popup):
         self.title.config(text="Ajustes" if self._showing_settings else "Desktop Buddy")
         self.settings_button.config(text="Voltar" if self._showing_settings else "Ajustes")
 
-    def refresh(self, timer):
+    def _resize(self):
+        if self.visible:
+            self.reposition()
+
+    def _select_tab(self, key):
+        self.show_page(key)
+        if key == "tasks":
+            self.actions("tasks_opened")
+
+    def show_page(self, key):
+        if self._showing_settings:
+            self.toggle_settings()
+        self.page = key
+        shown, hidden = (self.tasks, self.focus_page)
+        if key == "focus":
+            shown, hidden = hidden, shown
+        hidden.pack_forget()
+        shown.pack(fill="x")
+        for name, button in self.tabs.items():
+            button.config(fg=theme.ACCENT if name == key else theme.MUTED)
+        self._resize()
+
+    def render_tasks(self, **state):
+        self.tasks.render(**state)
+        self._resize()
+
+    def clear_new_task(self, title):
+        """Limpa só os campos que ainda mostram a tarefa recém-criada."""
+        if self.tasks.new_title.get().strip() == title:
+            self.tasks.new_title.set("")
+
+    def refresh(self, timer, current_task=None):
         """Atualiza o tempo e só recria os botões quando a situação muda."""
+        if current_task:
+            self.current.config(text=f"Tarefa: {current_task}")
+            if not self.current.winfo_manager():
+                self.current.pack(pady=(0, self.gap), before=self.controls)
+                self._resize()
+        elif self.current.winfo_manager():
+            self.current.pack_forget()
+            self._resize()
         layout = (timer.phase, timer.paused, timer.timed, timer.cycle, timer.cycles,
                   self.settings["focus_minutes"], self.settings["break_minutes"])
         if timer.active:
@@ -242,8 +307,39 @@ class Panel(Popup):
 
     # Agente
 
+    def ask_confirmation(self, question, accept, reject):
+        self.close_confirmation()
+        self.agent_status.pack_forget()
+        box = self.confirmation = tk.Frame(self.agent_area, bg=theme.SURFACE)
+        theme.label(
+            box, question, bg=theme.SURFACE, wraplength=self.wrap - 16, justify="left", anchor="w"
+        ).pack(fill="x", padx=8, pady=6)
+        buttons = tk.Frame(box, bg=theme.SURFACE)
+        buttons.pack(fill="x", padx=8, pady=(0, 6))
+        self.confirm_button = theme.button(buttons, "Confirmar", accept, primary=True)
+        self.confirm_button.pack(side="left", ipadx=8)
+        self.reject_button = theme.button(buttons, "Recusar", reject, bg=theme.SURFACE_HOVER)
+        self.reject_button.pack(side="left", padx=(self.gap, 0), ipadx=8)
+        theme.button(
+            buttons, "Cancelar tudo", lambda: self.actions("cancel_agent"),
+            font=theme.FONT_SMALL, bg=theme.SURFACE, highlightbackground=theme.SURFACE,
+        ).pack(side="right")
+        box.pack(fill="x", pady=(self.gap, 0))
+        self._resize()
+
+    def close_confirmation(self):
+        """Remove a pergunta e volta a mostrar que o agente está trabalhando."""
+        if self.confirmation is None:
+            return
+        self.confirmation.destroy()
+        self.confirmation = None
+        if self.agent_active:
+            self.agent_status.pack(fill="x", pady=(self.gap, 0))
+        self._resize()
+
     def start_agent(self, request):
         self.clear_agent_steps()
+        self.agent_active = True
         self.agent_request.config(text=f"Você: {request}")
         self.agent_area.pack(fill="x", pady=(self.gap, 0), after=self.entry)
         self.agent_status.pack(fill="x", pady=(self.gap, 0))
@@ -253,16 +349,19 @@ class Panel(Popup):
     def add_agent_step(self, message, ok):
         self._steps.append(f"{'✓' if ok else '✗'} {message}")
         self.agent_steps.config(text="\n".join(self._steps))
-        self.agent_steps.pack(fill="x", before=self.agent_status)
+        self.agent_steps.pack(fill="x", after=self.agent_request)
         if self.visible:
             self.reposition()
 
     def finish_agent(self):
+        self.agent_active = False
+        self.close_confirmation()
         self.agent_status.pack_forget()
         if self.visible:
             self.reposition()
 
     def clear_agent_steps(self):
+        self.close_confirmation()
         self._steps = []
         self.agent_steps.pack_forget()
         self.agent_status.pack_forget()

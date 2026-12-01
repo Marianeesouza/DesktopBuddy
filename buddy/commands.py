@@ -8,7 +8,7 @@ MAX_BREAK = 180
 MAX_CYCLES = 99
 MAX_EXTEND = 180
 
-HELP = "foco · foco 25 5 4 · pomodoro · pausar · continuar · pular · +5 · parar · status · limpar · config · sair"
+HELP = "foco · foco 25 5 4 · pomodoro · pausar · continuar · pular · +5 · parar · status · tarefas · tarefa: título · atualizar · limpar · config · sair"
 
 _SIMPLE = {
     "pausar": "pause_focus",
@@ -23,6 +23,8 @@ _SIMPLE = {
     "ajustes": "settings",
     "ajuda": "help",
     "limpar": "new_conversation",
+    "tarefas": "show_tasks",
+    "atualizar": "tasks_refresh",
     "?": "help",
     "sair": "quit",
 }
@@ -53,6 +55,13 @@ def _number(text, label, minimum, maximum):
 
 def parse(text):
     """Retorna um Command, ou None se o texto não for um comando conhecido."""
+    # O título de uma tarefa mantém maiúsculas e acentos.
+    prefix, separator, title = text.strip().partition(":")
+    if separator and _normalize(prefix) == "tarefa":
+        if not title.strip():
+            raise CommandError("Escreva o título depois de \"tarefa:\".")
+        return Command("task_create", {"title": title.strip()})
+
     words = _normalize(text).split()
     if not words:
         return None
